@@ -99,7 +99,8 @@ export function calcularInvestimento(p: ParametrosInvestimento, aluguelMensal: n
   };
 }
 
-export const brl = (v: number | null | undefined, dec = 0) =>
+// Sempre com centavos (ex.: R$ 30.000,00), para não confundir valores.
+export const brl = (v: number | null | undefined, dec = 2) =>
   v == null || !Number.isFinite(v)
     ? "-"
     : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: dec, maximumFractionDigits: dec });

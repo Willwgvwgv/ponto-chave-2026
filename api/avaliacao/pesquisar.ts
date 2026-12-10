@@ -421,9 +421,25 @@ function semFontes(obj: any) {
   return resto;
 }
 
+// Vendas registradas vêm da base da própria empresa (não da web): só os números entram no prompt.
+function resumoVendas(v: any) {
+  if (!v || typeof v !== "object") return null;
+  const n = (x: any) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  return {
+    quantidade: n(v.estatisticas?.quantidade),
+    abrangencia: v.abrangencia === "bairro" ? "bairro" : "cidade",
+    medianaPorUnidade: n(v.estatisticas?.mediana),
+    unidade: v.unidade === "ha" ? "ha" : "m²",
+    valor: v.valor ? { minimo: n(v.valor.minimo), provavel: n(v.valor.provavel), maximo: n(v.valor.maximo) } : null,
+    descontoRealSobreAnunciosPct: n(v.descontoRealPct),
+    confianca: String(v.confianca || "").slice(0, 20),
+  };
+}
+
 async function frenteSintese(im: Imovel, resultados: any) {
   const dados = {
     comparaveis: semFontes(resultados?.comparaveis),
+    vendasRegistradas: resumoVendas(resultados?.vendasRegistradas),
     aluguel: semFontes(resultados?.aluguel),
     mercado: semFontes(resultados?.mercado),
     bairro: semFontes(resultados?.bairro),
@@ -442,7 +458,7 @@ ${JSON.stringify(dados).slice(0, 60000)}
 
 O QUE FAZER
 1. Dê nota de 0 a 100 para cada frente, com justificativa de 1 a 2 frases citando números dos dados:
-   - "valor": preço pedido x faixa de valor dos comparáveis (se não houver preço pedido, avalie a qualidade e consistência dos comparáveis). Confiança baixa ou insuficiente = nota no máximo 50.
+   - "valor": se "vendasRegistradas" tiver valor (negócios fechados de verdade), ele pesa mais que os anúncios; compare o preço pedido com os dois. Senão, preço pedido x faixa de valor dos comparáveis (se não houver preço pedido, avalie a qualidade e consistência dos comparáveis). Confiança baixa ou insuficiente = nota no máximo 50.
    - "renda": rentabilidade do aluguel x Selic. Se não se aplica (lote/rural) ou sem dados, nota null.
    - "entorno": equipamentos próximos (mapa) e notícias do bairro.
    - "investimento": custo total de aquisição e potencial de valorização pelos dados.

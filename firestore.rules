@@ -239,6 +239,21 @@ service cloud.firestore {
           (canAvaliacao(resource.data.companyId) && resource.data.criadoPor == request.auth.uid)));
     }
 
+    // Collection: avaliacao_vendas_registradas (valores de vendas fechadas usados na avaliação)
+    // Mesma permissão da Avaliação. Venda registrada não é editada: se estiver errada,
+    // o autor ou um admin exclui e registra de novo.
+    match /avaliacao_vendas_registradas/{id} {
+      allow read: if isSuperAdmin() || (isActiveUser() && canAvaliacao(resource.data.companyId));
+      allow create: if isSuperAdmin() || (isActiveUser() && canAvaliacao(request.resource.data.companyId) &&
+        request.resource.data.criadoPor == request.auth.uid &&
+        request.resource.data.valor is number && request.resource.data.valor > 0 &&
+        request.resource.data.area is number && request.resource.data.area > 0);
+      allow update: if false;
+      allow delete: if isSuperAdmin() || (isActiveUser() &&
+        (isCompanyAdmin(resource.data.companyId) ||
+          (canAvaliacao(resource.data.companyId) && resource.data.criadoPor == request.auth.uid)));
+    }
+
     // Collection: sales
     match /sales/{id} {
       allow read: if isSuperAdmin() || (isActiveUser() && belongsToCompany(resource.data.companyId));

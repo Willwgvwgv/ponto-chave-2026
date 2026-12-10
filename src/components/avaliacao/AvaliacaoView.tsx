@@ -12,6 +12,9 @@ import {
   type ImovelAvaliado, type ParametrosInvestimento, type TipoImovel,
 } from "./calculos";
 import { gerarPdfAvaliacao } from "./gerarPdfAvaliacao";
+import { CurrencyInput } from "../ui/CurrencyInput";
+import { VendasRegistradasView, COLECAO_VENDAS } from "./VendasRegistradasView";
+import { analisarVendasRegistradas, formatarMes, FONTES_VENDA, type VendaRegistrada } from "./vendasRegistradas";
 
 interface Props {
   isAdmin: boolean;
@@ -160,7 +163,10 @@ const ListaNoticias: React.FC<{ titulo: string; itens?: any[] }> = ({ titulo, it
 // ---------------- tela principal ----------------
 export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, companySettings }) => {
   const companyId = profile?.companyId || companySettings?.id || "default_agency";
-  const [modo, setModo] = useState<"lista" | "form" | "resultado">("lista");
+  const [modo, setModo] = useState<"lista" | "form" | "resultado" | "vendas">("lista");
+  const [modoAntesVendas, setModoAntesVendas] = useState<"lista" | "resultado">("lista");
+  const [vendasBase, setVendasBase] = useState<VendaRegistrada[]>([]);
+  const [carregandoVendas, setCarregandoVendas] = useState(true);
   const [lista, setLista] = useState<any[]>([]);
   const [carregandoLista, setCarregandoLista] = useState(true);
   const [imovel, setImovel] = useState<ImovelAvaliado>(imovelVazio());
@@ -192,7 +198,28 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
     }
   };
 
+  const carregarVendas = async (): Promise<VendaRegistrada[]> => {
+    setCarregandoVendas(true);
+    try {
+      const snap = await getDocs(query(collection(db, COLECAO_VENDAS), where("companyId", "==", companyId)));
+      const itens = snap.docs.map((d: any) => ({ id: d.id, ...d.data() })) as VendaRegistrada[];
+      setVendasBase(itens);
+      return itens;
+    } catch (e) {
+      console.error("[avaliacao] vendas registradas", e);
+      return [];
+    } finally {
+      setCarregandoVendas(false);
+    }
+  };
+
+  const abrirVendas = (de: "lista" | "resultado") => {
+    setModoAntesVendas(de);
+    setModo("vendas");
+  };
+
   useEffect(() => {
+    carregarVendas();
     carregarLista();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId]);
@@ -277,7 +304,9 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
     const acc: any = {};
     const frentes: Frente[] = ["localizacao", "comparaveis", "mercado", "bairro"];
     if (aluguelSeAplica(im.tipo)) frentes.push("aluguel");
-    await Promise.all(frentes.map((f) => rodarFrente(f, im, acc, p0)));
+    const [base] = await Promise.all([carregarVendas(), ...frentes.map((f) => rodarFrente(f, im, acc, p0))]);
+    acc.vendasRegistradas = analisarVendasRegistradas(base as VendaRegistrada[], im, new Date(), acc.comparaveis?.estatisticas?.mediana ?? null);
+    setResultados((r: any) => ({ ...r, vendasRegistradas: acc.vendasRegistradas }));
     await rodarFrente("sintese", im, acc, p0);
 
     const pFinal = paramsDosResultados(p0, im, acc);
@@ -323,6 +352,11 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
   };
 
   const investimento = useMemo(() => investimentoDe(params, resultados), [params, resultados]);
+  // Sempre recalculada com a base atual: uma venda registrada depois da avaliação já aparece aqui.
+  const vendasReg = useMemo(
+    () => analisarVendasRegistradas(vendasBase, imovel, new Date(), resultados?.comparaveis?.estatisticas?.mediana ?? null),
+    [vendasBase, imovel, resultados?.comparaveis?.estatisticas?.mediana]
+  );
   const rodando = Object.values(status).some((s) => s === "rodando" || s === "aguardando");
 
   const baixarPdf = () => {
@@ -336,12 +370,29 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
       empresa: companySettings,
       corretor: { nome: profile?.displayName || user?.displayName || "", creci },
       data: new Date(),
+      vendasRegistradas: vendasReg,
     });
   };
 
   const copiar = (s: string) => {
     navigator.clipboard?.writeText(s).then(() => toast.success("Copiado."), () => toast.error("Não foi possível copiar."));
   };
+
+  // ================= VENDAS REGISTRADAS =================
+  if (modo === "vendas") {
+    return (
+      <VendasRegistradasView
+        companyId={companyId}
+        user={user}
+        profile={profile}
+        isAdmin={isAdmin}
+        vendas={vendasBase}
+        carregando={carregandoVendas}
+        onVoltar={() => setModo(modoAntesVendas)}
+        onMudou={carregarVendas}
+      />
+    );
+  }
 
   // ================= LISTA =================
   if (modo === "lista") {
@@ -350,14 +401,22 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-slate-900">Avaliação de Imóvel</h1>
-            <p className="text-sm text-slate-500">Estudo de preço com anúncios reais, mapa do entorno e indicadores oficiais.</p>
+            <p className="text-sm text-slate-500">Estudo de preço com anúncios reais, vendas registradas, mapa do entorno e indicadores oficiais.</p>
           </div>
-          <button
-            onClick={() => { setImovel(imovelVazio()); setModo("form"); }}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" /> Nova avaliação
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => abrirVendas("lista")}
+              className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+            >
+              <Landmark className="h-4 w-4" /> Vendas registradas{!carregandoVendas && ` (${vendasBase.length})`}
+            </button>
+            <button
+              onClick={() => { setImovel(imovelVazio()); setModo("form"); }}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-4 w-4" /> Nova avaliação
+            </button>
+          </div>
         </div>
 
         {carregandoLista ? (
@@ -486,7 +545,7 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
               </>
             )}
             <Campo rotulo="Preço pedido pelo proprietário (R$)">
-              <NumInput value={imovel.precoPedido} onChange={(v) => set("precoPedido", v)} />
+              <CurrencyInput className={inputCls} value={imovel.precoPedido ?? ""} onChange={(v) => set("precoPedido", v > 0 ? v : null)} />
             </Campo>
             <Campo rotulo="Link do anúncio deste imóvel (opcional)" className="sm:col-span-2">
               <input className={inputCls} value={imovel.linkAnuncio} onChange={(e) => set("linkAnuncio", e.target.value)} placeholder="https://" />
@@ -613,6 +672,40 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
               )}
             </div>
           </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <p className="text-xs font-semibold uppercase text-slate-500">Pelas vendas registradas (negócios fechados)</p>
+              <button onClick={() => abrirVendas("resultado")} className="text-xs font-medium text-blue-600 hover:underline">ver base de vendas</button>
+            </div>
+            {carregandoVendas ? (
+              <p className="mt-1 text-sm text-slate-400">Carregando...</p>
+            ) : vendasReg.valor ? (
+              <>
+                <p className="mt-1 text-2xl font-bold text-slate-900">{brl(vendasReg.valor.provavel)}</p>
+                <p className="text-sm text-slate-600">Faixa {brl(vendasReg.valor.minimo)} a {brl(vendasReg.valor.maximo)}</p>
+                <p className="text-xs text-slate-500">
+                  {vendasReg.estatisticas.quantidade} vendas {vendasReg.abrangencia === "bairro" ? "no mesmo bairro" : "na cidade"} nos últimos 24 meses · confiança {vendasReg.confianca}
+                </p>
+                {vendasReg.descontoRealPct != null && (
+                  <p className="mt-1 text-sm text-slate-700">
+                    Os negócios fecham <b>{num(Math.abs(vendasReg.descontoRealPct), 1)}% {vendasReg.descontoRealPct >= 0 ? "abaixo" : "acima"}</b> da mediana dos anúncios da região.
+                  </p>
+                )}
+                {imovel.precoPedido && (
+                  <p className="text-sm text-slate-700">
+                    Preço pedido {brl(imovel.precoPedido)}: {(() => { const d = ((imovel.precoPedido - vendasReg.valor.provavel) / vendasReg.valor.provavel) * 100; return `${d >= 0 ? "+" : ""}${num(d, 1)}%`; })()} em relação às vendas fechadas.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="mt-1 text-sm text-slate-500">
+                {vendasReg.estatisticas.quantidade > 0
+                  ? `Só ${vendasReg.estatisticas.quantidade} venda(s) parecida(s) na base: são precisas 3 para calcular a faixa.`
+                  : "Nenhuma venda fechada parecida na base."}{" "}
+                Registre as vendas da Fidelité ou importe a planilha de ITBI para ter o valor de negócio fechado, não só o preço de anúncio.
+              </p>
+            )}
+          </div>
           {sint && (
             <>
               {sint.argumento && (
@@ -691,6 +784,48 @@ export const AvaliacaoView: React.FC<Props> = ({ isAdmin, user, profile, company
               <Limitacao texto={comp.limitacoes} />
             </>
           ) : <p className="text-sm text-slate-500">{status.comparaveis === "erro" ? "Falhou. Use 'tentar de novo' acima." : "Pesquisando..."}</p>}
+        </Card>
+      )}
+
+      {aba === "comparaveis" && (
+        <Card titulo="Vendas registradas (negócios fechados)" icone={<Landmark className="h-4 w-4 text-blue-600" />} acao={<button onClick={() => abrirVendas("resultado")} className="text-xs text-blue-600">ver base</button>}>
+          {vendasReg.itens.length > 0 ? (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500">
+                    <tr><th className="py-2 pr-2">Bairro</th><th className="pr-2 text-right">Área ({vendasReg.unidade})</th><th className="pr-2 text-right">Valor</th><th className="pr-2 text-right">R$/{vendasReg.unidade}</th><th className="pr-2">Mês</th><th>Fonte</th></tr>
+                  </thead>
+                  <tbody>
+                    {vendasReg.itens.map((v, i) => (
+                      <tr key={v.id || i} className="border-t border-slate-100">
+                        <td className="py-2 pr-2">{v.bairro || "-"}</td>
+                        <td className="pr-2 text-right">{num(v.area, vendasReg.unidade === "ha" ? 2 : 0)}</td>
+                        <td className="pr-2 text-right">{brl(v.valor)}</td>
+                        <td className="pr-2 text-right font-semibold">{brl(v.precoUnidade)}</td>
+                        <td className="pr-2">{formatarMes(v.data)}</td>
+                        <td>{FONTES_VENDA.find((f) => f.id === v.fonte)?.rotulo || v.fonte}{v.referencia ? ` · ${v.referencia}` : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+                <p>Mediana: <b>{brl(vendasReg.estatisticas.mediana)}/{vendasReg.unidade}</b></p>
+                {comp?.estatisticas?.mediana != null && <p>Mediana dos anúncios: <b>{brl(comp.estatisticas.mediana)}/{u}</b></p>}
+              </div>
+              {vendasReg.valor && <p className="mt-2 text-xs text-slate-500">Cálculo: {vendasReg.valor.calculo}</p>}
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">Nenhuma venda fechada parecida na base (mesma cidade e tipo, área entre 60% e 150%, últimos 24 meses).</p>
+          )}
+          {vendasReg.descartados.length > 0 && (
+            <details className="mt-3 text-xs text-slate-500">
+              <summary className="cursor-pointer">{vendasReg.descartados.length} venda(s) da cidade fora do critério</summary>
+              <ul className="mt-1 list-disc pl-5">{vendasReg.descartados.map((d, i) => <li key={i}>{d.descricao}: {d.motivo}</li>)}</ul>
+            </details>
+          )}
+          <Limitacao texto={vendasReg.limitacoes} />
         </Card>
       )}
 

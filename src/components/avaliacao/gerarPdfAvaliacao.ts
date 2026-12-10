@@ -8,6 +8,7 @@ type Dados = {
   empresa?: { name?: string };
   corretor?: { nome?: string; creci?: string };
   data: Date;
+  vendasRegistradas?: any;
 };
 
 // Remove caracteres fora do Latin-1 (a fonte padrão do jsPDF não tem).
@@ -21,7 +22,7 @@ const t = (s: any) =>
     .replace(/[ºª]/g, (m) => (m === "º" ? "o" : "a"))
     .replace(/[^\x00-\xFF]/g, "");
 
-export function gerarPdfAvaliacao({ imovel, resultados, investimento, empresa, corretor, data }: Dados) {
+export function gerarPdfAvaliacao({ imovel, resultados, investimento, empresa, corretor, data, vendasRegistradas }: Dados) {
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
   const W = 210;
   const M = 15;
@@ -170,6 +171,14 @@ export function gerarPdfAvaliacao({ imovel, resultados, investimento, empresa, c
     pdf.text("Valor: sem base suficiente de comparáveis", xr, y);
   }
   y += 30;
+  const vr = vendasRegistradas;
+  if (vr?.valor) {
+    texto(
+      `Pelas vendas registradas (negócios fechados): ${brl(vr.valor.provavel)}, faixa ${brl(vr.valor.minimo)} a ${brl(vr.valor.maximo)}, base de ${vr.estatisticas.quantidade} vendas ${vr.abrangencia === "bairro" ? "no mesmo bairro" : "na cidade"}.` +
+        (vr.descontoRealPct != null ? ` Os negócios fecham ${num(Math.abs(vr.descontoRealPct), 1)}% ${vr.descontoRealPct >= 0 ? "abaixo" : "acima"} da mediana dos anúncios.` : ""),
+      { negrito: true, cor: [15, 23, 42] }
+    );
+  }
 
   if (sint) {
     titulo("Resumo");
@@ -244,6 +253,23 @@ export function gerarPdfAvaliacao({ imovel, resultados, investimento, empresa, c
     texto("Nenhum comparável válido foi encontrado.");
   }
   if (comp?.limitacoes) texto(`Limitações: ${comp.limitacoes}`, { tam: 8, cor: [180, 83, 9] });
+
+  if (vr?.itens?.length) {
+    const uv = vr.unidade === "ha" ? "ha" : "m²";
+    const fonteRot: Record<string, string> = { itbi: "ITBI", escritura: "Escritura", venda_fidelite: "Venda Fidelité", outra: "Outra" };
+    titulo("Vendas registradas (negócios fechados)");
+    tabela(
+      ["Bairro", `Área (${uv})`, "Valor", `R$/${uv}`, "Mês", "Fonte"],
+      vr.itens.map((v: any) => {
+        const [a, m] = String(v.data || "").split("-");
+        return [v.bairro || "-", num(v.area, uv === "ha" ? 2 : 0), brl(v.valor), brl(v.precoUnidade), a && m ? `${m}/${a}` : "-", fonteRot[v.fonte] || v.fonte];
+      }),
+      [50, 22, 30, 26, 18, 34]
+    );
+    par(`Mediana R$/${uv}`, brl(vr.estatisticas.mediana));
+    if (vr.valor) texto(vr.valor.calculo, { tam: 8 });
+    if (vr.limitacoes) texto(`Limitações: ${vr.limitacoes}`, { tam: 8, cor: [180, 83, 9] });
+  }
 
   // ---------- Aluguel e investimento ----------
   novaPagina();
