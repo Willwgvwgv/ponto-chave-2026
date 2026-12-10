@@ -1,0 +1,68 @@
+# Publica o arquivo firestore.rules no banco do Ponto Chave sempre que ele muda no main.
+# Assim ninguém precisa colar as regras no console do Firebase.
+#
+# Segredos do repositório (Settings > Secrets and variables > Actions):
+#   FIREBASE_SERVICE_ACCOUNT  conteúdo do arquivo .json da chave da conta de serviço
+#                             (papéis: Administrador de regras do Firebase + Consumidor do Service Usage)
+#   FIREBASE_DATABASE_ID      ID do banco Firestore do Ponto Chave (ex.: ai-studio-xxxx)
+name: Publicar regras do Firestore
+
+on:
+  push:
+    branches: [main]
+    paths: [firestore.rules]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regras-firestore
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Conferir segredos
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DB: ${{ secrets.FIREBASE_DATABASE_ID }}
+        run: |
+          if [ -z "$SA" ] || [ -z "$DB" ]; then
+            echo "::error::Faltam os segredos FIREBASE_SERVICE_ACCOUNT e/ou FIREBASE_DATABASE_ID no GitHub."
+            exit 1
+          fi
+
+      - name: Preparar configuração
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DB: ${{ secrets.FIREBASE_DATABASE_ID }}
+        run: |
+          umask 077
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          PROJETO=$(jq -r .project_id "$RUNNER_TEMP/sa.json")
+          if [ -z "$PROJETO" ] || [ "$PROJETO" = "null" ]; then
+            echo "::error::O segredo FIREBASE_SERVICE_ACCOUNT não é um .json de conta de serviço válido."
+            exit 1
+          fi
+          jq -n --arg db "$DB" '{firestore: [{database: $db, rules: "firestore.rules"}]}' > firebase.json
+          echo "PROJETO=$PROJETO" >> "$GITHUB_ENV"
+          echo "Projeto: $PROJETO"
+          echo "Banco: $DB"
+
+      - name: Publicar regras
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: npx --yes firebase-tools@15.39.0 deploy --only firestore:rules --project "$PROJETO" --non-interactive
+
+      - name: Apagar chave temporária
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
