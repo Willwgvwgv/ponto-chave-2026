@@ -1,4 +1,6 @@
 rules_version = '2';
+// Publicado automaticamente pelo GitHub Actions (.github/workflows/publicar-regras-firestore.yml).
+// Não edite as regras no console do Firebase: mude este arquivo.
 service cloud.firestore {
   match /databases/{database}/documents {
 
